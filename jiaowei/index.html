@@ -92,7 +92,12 @@
   .f-cell.alt { background:#f8fbff; }
   .f-num { text-align:center; font-size:14px; font-weight:600; }
   .f-num small { font-size:10px; color:var(--muted); font-weight:400; margin-left:3px; }
-  .f-blank { width:100%; margin-top:5px; border:1px solid var(--line); border-radius:6px;
+  .f-quick { display:flex; gap:4px; margin-top:5px; }
+  .f-qbtn { flex:1; padding:4px 0; font-size:12px; border:1px solid var(--line);
+            border-radius:6px; background:#fff; color:var(--muted); cursor:pointer; }
+  .f-qbtn.on-ok { background:#e8f7ee; border-color:var(--ok); color:#15803d; font-weight:600; }
+  .f-qbtn.on-bad { background:#fdecec; border-color:var(--danger); color:#b91c1c; font-weight:600; }
+  .f-blank { width:100%; margin-top:4px; border:1px solid var(--line); border-radius:6px;
              padding:5px 4px; font-size:13px; text-align:center; background:#fcfdff; }
 </style>
 </head>
@@ -385,13 +390,42 @@
       s.textContent = "组" + groupNo;
       n.appendChild(s);
       c.appendChild(n);
+      var cur = (fiber.cells || {})[num] || "";
+      var quick = document.createElement("div");
+      quick.className = "f-quick";
+      function mkBtn(label) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "f-qbtn";
+        b.textContent = label;
+        b.onclick = function () {
+          var next = (fiber.cells[num] === label) ? "" : label;
+          fiber.cells[num] = next;
+          inp.value = next;
+          sync();
+        };
+        return b;
+      }
+      var bOk = mkBtn("正常");
+      var bBad = mkBtn("异常");
+      function sync() {
+        var v = fiber.cells[num] || "";
+        bOk.classList.toggle("on-ok", v === "正常");
+        bBad.classList.toggle("on-bad", v === "异常");
+      }
+      quick.appendChild(bOk); quick.appendChild(bBad);
+      c.appendChild(quick);
       var inp = document.createElement("input");
       inp.type = "text";
       inp.className = "f-blank";
-      inp.placeholder = "填写结果";
-      inp.value = (fiber.cells || {})[num] || "";
-      inp.oninput = function () { fiber.cells[num] = inp.value; };
+      inp.placeholder = "或自行填写";
+      inp.value = cur;
+      inp.oninput = function () {
+        fiber.cells[num] = inp.value;
+        sync();
+      };
       c.appendChild(inp);
+      sync();
       return c;
     }
     for (var r = 0; r < groups.length; r += 2) {
