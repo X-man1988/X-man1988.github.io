@@ -74,6 +74,26 @@
   .modal-box p { margin:6px 0; font-size:14px; line-height:1.6; }
   .modal-box .btns { display:flex; gap:8px; margin-top:14px; }
   .modal-box .btns button { flex:1; }
+  /* 纤芯抽测表（新增，不改动原有样式） */
+  .fiber-card { border-color:#93c5fd; }
+  .fiber-title { font-weight:600; color:var(--primary); display:flex; align-items:center; gap:8px; margin-bottom:4px; }
+  .fiber-badge { font-size:11px; background:var(--primary-weak); color:var(--primary); border-radius:10px; padding:2px 8px; font-weight:400; }
+  .fiber-sel { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0; }
+  .fiber-sel label { min-width:auto; }
+  .fiber-sel select { flex:0 0 auto; width:auto; min-width:150px; }
+  .fiber-guide { font-size:12px; color:var(--muted); background:#fafbfc; border:1px dashed var(--line); border-radius:8px; padding:12px; text-align:center; }
+  .fiber-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; color:var(--muted); margin-bottom:8px; flex-wrap:wrap; }
+  .fiber-meta b { color:var(--text); }
+  .f-grid { border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; }
+  .f-row { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-bottom:1px solid #cbd5e1; }
+  .f-row:last-child { border-bottom:none; }
+  .f-cell { border-right:1px solid #cbd5e1; padding:6px; }
+  .f-cell:last-child { border-right:none; }
+  .f-cell.alt { background:#f8fbff; }
+  .f-num { text-align:center; font-size:14px; font-weight:600; }
+  .f-num small { font-size:10px; color:var(--muted); font-weight:400; margin-left:3px; }
+  .f-blank { width:100%; margin-top:5px; border:1px solid var(--line); border-radius:6px;
+             padding:5px 4px; font-size:13px; text-align:center; background:#fcfdff; }
 </style>
 </head>
 <body>
@@ -102,6 +122,40 @@
 
     <button class="add-item" id="addItem">＋ 添加检查项</button>
     <div class="hint">每条检查项独立填写文字，可打字或🎤语音输入，并附加现场照片（拍照/上传，可多张）。</div>
+
+    <section class="card fiber-card" id="fiberCard">
+      <div class="fiber-title">纤芯检查表 <span class="fiber-badge">新增</span></div>
+      <div class="hint" style="margin-top:0;margin-bottom:8px;">每 6 芯随机抽 2 芯检查（根据光缆芯数调整）</div>
+      <div class="fiber-sel">
+        <label for="fiberCores">光缆芯数</label>
+        <select id="fiberCores">
+          <option value="">请选择光缆芯数</option>
+          <option value="6">6 芯</option>
+          <option value="12">12 芯</option>
+          <option value="24">24 芯</option>
+          <option value="48">48 芯</option>
+          <option value="96">96 芯</option>
+          <option value="144">144 芯</option>
+          <option value="288">288 芯</option>
+        </select>
+        <button class="btn btn-ghost btn-sm hidden" id="fiberRedraw">重新随机抽测</button>
+      </div>
+      <div class="fiber-guide" id="fiberGuide">未选择光缆芯数前，抽测表不显示</div>
+      <div id="fiberBody" class="hidden">
+        <div class="fiber-meta">
+          <span>共 <b id="fiberGroups">0</b> 组 · 抽测 <b id="fiberCount">0</b> 芯（每 6 芯抽 2 芯）</span>
+          <span id="fiberSeed"></span>
+        </div>
+        <div class="f-grid" id="fiberGrid"></div>
+        <div class="toolbar" style="margin-top:10px;">
+          <button id="fiberCam">📷 拍照</button>
+          <button id="fiberAlbum">🖼 上传</button>
+          <button class="btn-ghost" id="fiberVoice">🎤 语音输入</button>
+        </div>
+        <div class="photos" id="fiberPhotos"></div>
+        <textarea id="fiberNote" placeholder="整表备注 / 语音转文字…" style="margin-top:10px;"></textarea>
+      </div>
+    </section>
   </section>
 
   <section id="viewList" class="hidden">
@@ -147,6 +201,8 @@
   "use strict";
 
   var items = [];
+  var fiber = { cores: 0, groups: [], cells: {}, note: "", photos: [] };
+  var fiberPicks = [];
   var DB_NAME = "jiaowei-web";
   var STORE = "records";
   var db = null;
@@ -285,16 +341,108 @@
     });
   }
 
+  // ---------- 纤芯抽测表（每 6 芯随机抽 2 芯） ----------
+  function fiberShuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function fiberPickTwo(start) {
+    var pool = [start, start + 1, start + 2, start + 3, start + 4, start + 5];
+    return fiberShuffle(pool).slice(0, 2).sort(function (x, y) { return x - y; });
+  }
+  function fiberGenerate(total) {
+    var groups = [];
+    for (var g = 0; g < total / 6; g++) {
+      groups.push({ g: g + 1, nums: fiberPickTwo(g * 6 + 1) });
+    }
+    fiber.cores = total;
+    fiber.groups = groups;
+    fiber.cells = {};
+    renderFiber();
+  }
+  function renderFiber() {
+    var total = parseInt($("fiberCores").value, 10) || 0;
+    $("fiberGuide").classList.toggle("hidden", !!total);
+    $("fiberBody").classList.toggle("hidden", !total);
+    $("fiberRedraw").classList.toggle("hidden", !total);
+    if (!total) { return; }
+    var groups = fiber.groups || [];
+    $("fiberGroups").textContent = groups.length;
+    $("fiberCount").textContent = groups.length * 2;
+    $("fiberSeed").textContent = "抽中芯号随记录保存";
+    var grid = $("fiberGrid");
+    grid.innerHTML = "";
+    function makeCell(num, groupNo, alt) {
+      var c = document.createElement("div");
+      c.className = "f-cell" + (alt ? " alt" : "");
+      var n = document.createElement("div");
+      n.className = "f-num";
+      n.textContent = num;
+      var s = document.createElement("small");
+      s.textContent = "组" + groupNo;
+      n.appendChild(s);
+      c.appendChild(n);
+      var inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "f-blank";
+      inp.placeholder = "填写结果";
+      inp.value = (fiber.cells || {})[num] || "";
+      inp.oninput = function () { fiber.cells[num] = inp.value; };
+      c.appendChild(inp);
+      return c;
+    }
+    for (var r = 0; r < groups.length; r += 2) {
+      var row = document.createElement("div");
+      row.className = "f-row";
+      var a = groups[r], b = groups[r + 1];
+      row.appendChild(makeCell(a.nums[0], a.g, true));
+      row.appendChild(makeCell(a.nums[1], a.g, true));
+      if (b) {
+        row.appendChild(makeCell(b.nums[0], b.g, false));
+        row.appendChild(makeCell(b.nums[1], b.g, false));
+      } else {
+        var e1 = document.createElement("div"); e1.className = "f-cell";
+        var e2 = document.createElement("div"); e2.className = "f-cell";
+        row.appendChild(e1); row.appendChild(e2);
+      }
+      grid.appendChild(row);
+    }
+    var pbox = $("fiberPhotos");
+    pbox.innerHTML = "";
+    (fiber.photos || []).forEach(function (ph, pi) {
+      var th = document.createElement("div");
+      th.className = "thumb";
+      var img = document.createElement("img");
+      img.src = ph.data;
+      th.appendChild(img);
+      var x = document.createElement("button");
+      x.className = "del";
+      x.textContent = "×";
+      x.onclick = function () { fiber.photos.splice(pi, 1); renderFiber(); };
+      th.appendChild(x);
+      pbox.appendChild(th);
+    });
+    $("fiberNote").value = fiber.note || "";
+  }
+
   // ---------- 照片读取（压缩，避免备份/导出过大） ----------
   function handleFiles(input) {
     var files = Array.prototype.slice.call(input.files || []);
-    if (!files.length || !pendingTarget) { input.value = ""; return; }
-    var target = pendingTarget;
+    if (!files.length) { input.value = ""; return; }
+    var isFiber = pendingTarget === "fiber";
+    var target = isFiber ? fiber : pendingTarget;
+    if (!target) { input.value = ""; return; }
     var left = files.length;
     files.forEach(function (file) {
       compressImage(file, function (dataUrl) {
         target.photos.push({ name: file.name || "photo.jpg", data: dataUrl });
-        if (--left === 0) { renderItems(); toast("已添加 " + files.length + " 张照片"); }
+        if (--left === 0) {
+          if (isFiber) renderFiber(); else renderItems();
+          toast("已添加 " + files.length + " 张照片");
+        }
       });
     });
     input.value = "";
@@ -376,8 +524,20 @@
           photos: (it.photos || []).map(function (p) { return { name: p.name, data: p.data }; })
         };
       }),
+      fiber: {
+        cores: fiber.cores || 0,
+        groups: (fiber.groups || []).map(function (g) { return { g: g.g, nums: g.nums.slice() }; }),
+        cells: Object.assign({}, fiber.cells || {}),
+        note: (fiber.note || "").trim(),
+        photos: (fiber.photos || []).map(function (p) { return { name: p.name, data: p.data }; })
+      },
       updated_at: nowText()
     };
+  }
+  function resetFiber() {
+    fiber = { cores: 0, groups: [], cells: {}, note: "", photos: [] };
+    $("fiberCores").value = "";
+    renderFiber();
   }
   function resetForm() {
     editingId = null;
@@ -386,6 +546,7 @@
     $("fTime").value = nowText();
     items = [];
     addItem("检查项 1");
+    resetFiber();
   }
   function loadRecord(rec) {
     editingId = rec.id;
@@ -397,13 +558,25 @@
     });
     if (!items.length) items.push(newItem("检查项 1"));
     renderItems();
+    var f = rec.fiber || {};
+    fiber = {
+      cores: f.cores || 0,
+      groups: (f.groups || []).map(function (g) { return { g: g.g, nums: (g.nums || []).slice() }; }),
+      cells: Object.assign({}, f.cells || {}),
+      note: f.note || "",
+      photos: (f.photos || []).slice()
+    };
+    $("fiberCores").value = fiber.cores ? String(fiber.cores) : "";
+    renderFiber();
     switchTab("edit");
     window.scrollTo(0, 0);
     toast("已载入记录");
   }
   function save() {
     var rec = currentRecord();
-    if (!rec.object_name && !rec.inspector && !rec.items.some(function (i) { return i.text || i.photos.length; })) {
+    var fiberHas = rec.fiber.cores > 0 || rec.fiber.note || rec.fiber.photos.length;
+    if (!rec.object_name && !rec.inspector &&
+        !rec.items.some(function (i) { return i.text || i.photos.length; }) && !fiberHas) {
       toast("请先填写内容"); return;
     }
     dbPut(rec).then(function () {
@@ -525,6 +698,50 @@
         return pchain;
       });
     });
+    if (fiber.cores > 0 && (fiber.groups || []).length) {
+      chain = chain.then(function () {
+        children.push(new D.Paragraph({ text: "纤芯检查表（" + fiber.cores + " 芯，每 6 芯随机抽 2 芯）", heading: D.HeadingLevel.HEADING_2 }));
+        var rows = [];
+        var groups = fiber.groups;
+        for (var r = 0; r < groups.length; r += 2) {
+          var a = groups[r], b = groups[r + 1];
+          function cellOf(num, groupNo, alt) {
+            var val = (fiber.cells || {})[num] || "";
+            return new D.TableCell({
+              shading: alt ? { fill: "F8FBFF" } : undefined,
+              children: [ new D.Paragraph({
+                alignment: D.AlignmentType.CENTER,
+                children: [
+                  new D.TextRun({ text: "组" + groupNo + " · " + num + " 芯", bold: true, size: 20 }),
+                  new D.TextRun({ text: val ? "\n结果：" + val : "\n结果：________", size: 18 })
+                ]
+              }) ]
+            });
+          }
+          var cells = [ cellOf(a.nums[0], a.g, true), cellOf(a.nums[1], a.g, true) ];
+          if (b) { cells.push(cellOf(b.nums[0], b.g, false)); cells.push(cellOf(b.nums[1], b.g, false)); }
+          else { cells.push(new D.TableCell({ children: [ new D.Paragraph({ text: "" }) ] }));
+                 cells.push(new D.TableCell({ children: [ new D.Paragraph({ text: "" }) ] })); }
+          rows.push(new D.TableRow({ children: cells }));
+        }
+        children.push(new D.Table({ rows: rows, width: { size: 100, type: D.WidthType.PERCENTAGE } }));
+        if (fiber.note) children.push(new D.Paragraph({ text: "整表备注：" + fiber.note }));
+        var fpchain = Promise.resolve();
+        (fiber.photos || []).forEach(function (p) {
+          fpchain = fpchain.then(function () {
+            return imgSize(p.data).then(function (sz) {
+              var w = Math.min(420, sz.w || 420);
+              var h = Math.round((sz.h || 315) * w / (sz.w || 420));
+              children.push(new D.Paragraph({
+                children: [ new D.ImageRun({ data: b64ToBytes(p.data), transformation: { width: w, height: h },
+                  type: imgExt(p.data) === "jpg" ? "jpg" : imgExt(p.data) }) ]
+              }));
+            });
+          });
+        });
+        return fpchain;
+      });
+    }
     chain.then(function () {
       var doc = new D.Document({ sections: [ { children: children } ] });
       return D.Packer.toBlob(doc);
@@ -566,6 +783,32 @@
       });
       rowNum += Math.max(1, Math.ceil((it.photos || []).length / 2));
     });
+    if (fiber.cores > 0 && (fiber.groups || []).length) {
+      var fs = wb.addWorksheet("纤芯抽测表");
+      fs.columns = [ { width: 16 }, { width: 16 }, { width: 16 }, { width: 16 } ];
+      fs.getCell(1, 1).value = "纤芯检查表（" + fiber.cores + " 芯，每 6 芯随机抽 2 芯）";
+      var groups = fiber.groups;
+      for (var r = 0; r < groups.length; r += 2) {
+        var er = Math.floor(r / 2) + 3;
+        var a = groups[r], b = groups[r + 1];
+        var pairs = [
+          { num: a.nums[0], g: a.g }, { num: a.nums[1], g: a.g },
+          b ? { num: b.nums[0], g: b.g } : null,
+          b ? { num: b.nums[1], g: b.g } : null
+        ];
+        pairs.forEach(function (p, ci) {
+          if (p) fs.getCell(er, ci + 1).value = "组" + p.g + " · " + p.num + " 芯：" + ((fiber.cells || {})[p.num] || "________");
+        });
+      }
+      var nr = Math.floor(groups.length / 2) + 4;
+      if (fiber.note) fs.getCell(nr, 1).value = "整表备注：" + fiber.note;
+      (fiber.photos || []).forEach(function (p, pi) {
+        try {
+          var fid = wb.addImage({ base64: p.data, extension: imgExt(p.data) });
+          fs.addImage(fid, { tl: { col: (pi % 2) * 2, row: nr + Math.floor(pi / 2) }, ext: { width: 110, height: 82 } });
+        } catch (e) {}
+      });
+    }
     wb.xlsx.writeBuffer().then(function (buf) {
       saveBlob(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
         "交维检查结果_" + stamp(rec.check_time) + ".xlsx");
@@ -613,6 +856,18 @@
   $("fileAlbum").onchange = function () { handleFiles(this); };
   $("fileBackup").onchange = function () { importBackup(this); };
   $("addItem").onclick = function () { addItem(); };
+  $("fiberCores").onchange = function () {
+    var v = parseInt(this.value, 10);
+    if (v) fiberGenerate(v); else resetFiber();
+  };
+  $("fiberRedraw").onclick = function () {
+    var v = parseInt($("fiberCores").value, 10);
+    if (v) { fiberGenerate(v); toast("已重新随机抽测"); }
+  };
+  $("fiberCam").onclick = function () { pendingTarget = "fiber"; pendingKind = "camera"; $("fileCamera").click(); };
+  $("fiberAlbum").onclick = function () { pendingTarget = "fiber"; pendingKind = "album"; $("fileAlbum").click(); };
+  $("fiberNote").oninput = function () { fiber.note = this.value; };
+  $("fiberVoice").onclick = function () { startVoice($("fiberNote"), $("fiberVoice")); };
   $("btnSave").onclick = save;
   $("btnWord").onclick = exportWord;
   $("btnExcel").onclick = exportExcel;
